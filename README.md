@@ -176,4 +176,6 @@ To configure storage:
 
 The connection provides `BLOB_STORE_ID` and `VERCEL_OIDC_TOKEN` to Vercel Functions. The Vercel SDK reads these automatically; do not add the OIDC token manually or expose it in frontend code. If using a read-write token instead, connect the store with `BLOB_READ_WRITE_TOKEN` enabled. Do not commit any Blob credential.
 
+The application uses the official synchronous Python API, `from vercel.blob import sync as blob`, from the `vercel` package in `requirements.txt`. Flask calls `get_blob` and `put_blob` directly and lets the SDK resolve the connected OIDC credentials.
+
 In **Project Settings -> Environment Variables**, also configure `GEMINI_API_KEY` and `GEMINI_MODEL` for transcript analysis. The dashboard can open without Gemini credentials, but analysis requires them. If Blob configuration is missing, task and dashboard API requests return a clear error instead of using temporary local storage.

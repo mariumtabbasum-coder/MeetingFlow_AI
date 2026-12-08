@@ -137,7 +137,6 @@ def write_workspace_data(data):
             access="private",
             content_type="application/json",
             allow_overwrite=True,
-            cache_control_max_age=60,
         )
     except Exception as error:
         raise StorageUnavailableError(
