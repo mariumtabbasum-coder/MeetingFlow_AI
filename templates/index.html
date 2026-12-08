@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="MeetingFlow AI turns meeting conversations into clear decisions and actionable tasks.">
+  <title>MeetingFlow AI — Meetings, made actionable</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=5) }}">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#overview"><span class="brand-mark">M</span><span>meetingflow<span class="brand-ai">.ai</span></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="side-nav">
+        <a class="nav-link active" href="#overview"><span>◫</span> Overview</a>
+        <a class="nav-link" href="#analyzer"><span>✳</span> Meeting analyzer</a>
+        <a class="nav-link" href="#tasks"><span>☷</span> Action items</a>
+        <a class="nav-link" href="#calendar"><span>▦</span> Calendar</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="agent-card"><div class="agent-icon">✦</div><div><strong>MeetingFlow Agent</strong><small>Ready to organize your next meeting</small></div><span class="online-dot"></span></div>
+        <div class="profile"><div class="avatar">MT</div><div><strong>Your workspace</strong><small>Personal account</small></div><button class="profile-dots" id="profileMenuToggle" type="button" aria-label="Open workspace menu" aria-expanded="false" aria-controls="profileMenu">&bull;&bull;&bull;</button><div class="profile-menu hidden" id="profileMenu" role="menu"><button type="button" role="menuitem" data-target="overview">Go to overview</button><button type="button" role="menuitem" data-target="analyzer">Meeting analyzer</button><button type="button" role="menuitem" data-target="tasks">Action items</button><button type="button" role="menuitem" data-target="calendar">Calendar</button><button type="button" role="menuitem" id="refreshDashboard">Refresh dashboard</button></div></div>
+      </div>
+    </aside>
+
+    <main class="main-area" id="overview">
+      <header class="topbar">
+        <div class="topbar-left"><a class="mobile-brand" href="#overview"><span class="brand-mark">M</span><span>meetingflow<span class="brand-ai">.ai</span></span></a><span class="breadcrumb">Workspace <b>/</b> Overview</span></div>
+        <div class="topbar-right"><span class="status-pill"><i></i> AI agent ready</span><div class="top-avatar">MT</div><button class="menu-toggle" id="menuToggle" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">&#9776;</button></div>
+      </header>
+
+      <section class="page-content">
+        <div class="welcome-row">
+          <div><div class="eyebrow"><span class="sparkle">✦</span> YOUR MEETING WORKSPACE</div><h1>Turn conversations<br><span>into progress.</span></h1><p class="welcome-copy">Your meeting assistant is ready. Capture the important details, assign the next steps, and keep everything moving.</p></div>
+          <div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="hero-core">✳</div><div class="float-note note-one">✓ Decisions</div><div class="float-note note-two">↗ Action items</div><div class="float-note note-three">✦ AI insights</div></div>
+        </div>
+
+        <div class="stats-grid">
+          <article class="stat-card"><div class="stat-top"><span>Saved action items</span><span class="stat-icon purple">☷</span></div><strong id="totalTasks">0</strong><small>Across your meetings</small></article>
+          <article class="stat-card"><div class="stat-top"><span>Completed tasks</span><span class="stat-icon mint">✓</span></div><strong id="completedTasks">0</strong><small>Progress made</small></article>
+          <article class="stat-card"><div class="stat-top"><span>Calendar reminders</span><span class="stat-icon peach">▦</span></div><strong id="totalEvents">0</strong><small>Deadlines with dates</small></article>
+        </div>
+
+        <section class="section-block analyzer-section" id="analyzer">
+          <div class="section-heading"><div><div class="eyebrow">AI-POWERED WORKFLOW</div><h2>Meeting analyzer</h2><p>Paste a transcript and let your assistant organize the conversation.</p></div><span class="step-label"><span>01</span> ANALYZE</span></div>
+          <div class="analyzer-card">
+            <div class="input-heading"><label for="transcript">Meeting transcript</label><span id="charCount">0 / 30,000</span></div>
+            <textarea id="transcript" maxlength="30000" placeholder="Paste your meeting conversation here...&#10;&#10;Example: Sarah: We need to launch the new website by March 20. Ali will prepare the homepage design by March 12..."></textarea>
+            <div class="input-footer"><span><span class="secure-icon">⌑</span> Your transcript is processed for this analysis.</span><button class="primary-button" id="analyzeBtn"><span>✦</span> Analyze meeting <span class="button-arrow">→</span></button></div>
+            <div class="error-message" id="errorMessage" role="alert"></div>
+          </div>
+        </section>
+
+        <section class="section-block results-section hidden" id="resultsSection">
+          <div class="section-heading"><div><div class="eyebrow">YOUR MEETING, ORGANIZED</div><h2 id="meetingTitle">Meeting insights</h2><p>Review the AI-generated notes before approving any actions.</p></div><span class="review-label" id="reviewStatus">REVIEW REQUIRED</span></div>
+          <div class="results-grid">
+            <article class="result-card summary-card"><div class="card-heading"><span class="card-icon violet">✧</span><div><h3>Meeting summary</h3><small>A quick overview</small></div></div><p id="meetingSummary"></p><h4>Key points</h4><ul id="keyPoints" class="clean-list"></ul></article>
+            <article class="result-card decisions-card"><div class="card-heading"><span class="card-icon amber">◇</span><div><h3>Key decisions</h3><small>What was agreed</small></div></div><ul id="decisionsList" class="decision-list"></ul></article>
+          </div>
+          <article class="result-card action-review-card"><div class="card-heading"><span class="card-icon mint">✓</span><div><h3>Action items</h3><small>Check owners, deadlines and priorities</small></div><span class="count-chip" id="actionCount">0 tasks</span></div><div id="reviewTasks" class="review-tasks"></div><div class="approve-row"><span>Only approved tasks will be saved to your workspace.</span><button class="primary-button" id="approveBtn">Approve & save actions <span>→</span></button></div></article>
+          <article class="result-card email-card"><div class="card-heading"><span class="card-icon blue">✉</span><div><h3>Follow-up email</h3><small>Ready for you to review and copy</small></div></div><textarea id="followUpEmail"></textarea><button class="secondary-button" id="copyEmailBtn">Copy email</button></article>
+          <div class="success-message" id="successMessage" role="status"></div>
+        </section>
+
+        <section class="section-block" id="tasks">
+          <div class="section-heading"><div><div class="eyebrow">STAY ON TRACK</div><h2>Your action items</h2><p>Tasks saved after your approval appear here.</p></div><span class="step-label"><span>02</span> TRACK</span></div>
+          <div class="table-card"><div class="table-head"><strong>Task overview</strong><span class="live-tag"><i></i> LIVE WORKSPACE</span></div><div class="task-list" id="taskList"><div class="empty-state"><span>☷</span><strong>No saved tasks yet</strong><small>Analyze a meeting and approve its action items to get started.</small></div></div></div>
+        </section>
+
+        <section class="section-block" id="calendar">
+          <div class="section-heading"><div><div class="eyebrow">UPCOMING FOLLOW-UPS</div><h2>Calendar reminders</h2><p>Mock reminders created from approved tasks with stated deadlines.</p></div><span class="step-label"><span>03</span> PLAN</span></div>
+          <div class="calendar-list" id="calendarList"><div class="empty-state"><span>▦</span><strong>No reminders yet</strong><small>Deadlines from approved action items will appear here.</small></div></div>
+        </section>
+        <footer class="footer"><span>✦ meetingflow.ai</span><span>Thoughtful meetings. Clear next steps.</span></footer>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="{{ url_for('static', filename='js/app.js', v=5) }}"></script>
+</body>
+</html>
