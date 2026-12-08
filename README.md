@@ -164,13 +164,16 @@ GitHub is suitable for storing and submitting the source code. GitHub Pages can 
 
 ### Deploying the Flask app to Vercel
 
-The Flask application is exposed as `app` in the root `app.py` file, which Vercel detects as a Flask entrypoint. No custom `vercel.json` routing is needed for this project. Vercel installs the Python packages listed in `requirements.txt` and serves the Flask routes, templates, and static assets.
+The Flask application is exposed as `app` in the root `app.py` file, which Vercel detects as a Flask entrypoint. No custom `vercel.json` routing is needed. Vercel installs packages from `requirements.txt` and serves Flask routes, templates, and static assets.
 
-In Vercel, open **Project Settings → Environment Variables** and add:
+Local runs use `data/tasks.json` and `data/events.json`. Vercel runs use a private Vercel Blob file at `meetingflow/data.json`, which stores both lists together. Vercel's deployment filesystem is not used for persistent task data.
 
-| Name | Value |
-|---|---|
-| `GEMINI_API_KEY` | Your private Gemini API key |
-| `GEMINI_MODEL` | The Gemini model ID to use (for example, the value in `.env.example`) |
+To configure storage:
 
-The dashboard and read-only API routes can load without a Gemini key. Transcript analysis needs a valid key and model. Vercel's serverless filesystem is not persistent, so approved tasks, status updates, and mock reminders cannot be reliably saved between requests with this JSON storage. Those save requests return a readable error on hosts that do not allow writes. Local JSON saving continues to work; persistent Vercel storage requires an external storage service.
+1. Open the Vercel project **Storage** tab and create a **private Blob** store.
+2. Connect the store to this project and select the environments to use (Production, Preview, and Development as needed).
+3. Redeploy after connecting the store.
+
+The connection provides `BLOB_STORE_ID` and `VERCEL_OIDC_TOKEN` to Vercel Functions. The Vercel SDK reads these automatically; do not add the OIDC token manually or expose it in frontend code. If using a read-write token instead, connect the store with `BLOB_READ_WRITE_TOKEN` enabled. Do not commit any Blob credential.
+
+In **Project Settings -> Environment Variables**, also configure `GEMINI_API_KEY` and `GEMINI_MODEL` for transcript analysis. The dashboard can open without Gemini credentials, but analysis requires them. If Blob configuration is missing, task and dashboard API requests return a clear error instead of using temporary local storage.

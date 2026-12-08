@@ -509,8 +509,8 @@ async function loadDashboard() {
         `;
       }).join('');
     }
-  } catch (_error) {
-    showToast('Could not load your workspace data.');
+  } catch (error) {
+    showToast(error.message || 'Could not load your workspace data.');
   }
 }
 

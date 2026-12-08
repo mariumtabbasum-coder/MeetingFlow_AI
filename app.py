@@ -32,7 +32,117 @@ DATA_LOCK = threading.RLock()
 
 
 class StorageUnavailableError(Exception):
-    """Raised when the host does not allow JSON files to be saved."""
+    """Raised when persistent application data cannot be read or saved."""
+
+
+class StorageConfigurationError(StorageUnavailableError):
+    """Raised when Vercel Blob is selected but its credentials are missing."""
+
+
+BLOB_DATA_PATH = "meetingflow/data.json"
+
+
+def uses_vercel_blob():
+    """Use Blob on Vercel and local JSON files during normal local development."""
+    return os.getenv("VERCEL") == "1" or bool(os.getenv("VERCEL_ENV"))
+
+
+def check_blob_configuration():
+    """Check that the SDK has either Vercel OIDC credentials or a Blob token."""
+    has_oidc = os.getenv("BLOB_STORE_ID") and os.getenv("VERCEL_OIDC_TOKEN")
+    has_token = os.getenv("BLOB_READ_WRITE_TOKEN")
+
+    if not (has_oidc or has_token):
+        raise StorageConfigurationError(
+            "Connect a private Vercel Blob store to this project, or configure BLOB_READ_WRITE_TOKEN."
+        )
+
+
+def get_blob_sdk():
+    """Import the official synchronous Blob API only when Blob storage is needed."""
+    try:
+        from vercel.blob import sync as blob
+        from vercel.blob.errors import BlobNotFoundError
+    except ImportError as error:
+        raise StorageUnavailableError(
+            "Vercel Blob support is not installed. Install the packages in requirements.txt."
+        ) from error
+
+    return blob, BlobNotFoundError
+
+
+def validate_workspace_data(data):
+    """Check the shared storage document before the app uses it."""
+    if not isinstance(data, dict):
+        raise StorageUnavailableError("Stored workspace data is invalid and could not be read.")
+
+    tasks = data.get("tasks")
+    events = data.get("events")
+    if not isinstance(tasks, list) or not isinstance(events, list):
+        raise StorageUnavailableError("Stored workspace data is invalid and could not be read.")
+
+    if not all(isinstance(item, dict) for item in tasks + events):
+        raise StorageUnavailableError("Stored workspace data is invalid and could not be read.")
+
+    return {"tasks": tasks, "events": events}
+
+
+def read_workspace_data():
+    """Read both task and reminder lists from the selected storage mode."""
+    if not uses_vercel_blob():
+        return {
+            "tasks": read_json(TASKS_FILE),
+            "events": read_json(EVENTS_FILE),
+        }
+
+    check_blob_configuration()
+    blob, BlobNotFoundError = get_blob_sdk()
+
+    try:
+        result = blob.get_blob(BLOB_DATA_PATH, access="private")
+    except BlobNotFoundError:
+        return {"tasks": [], "events": []}
+    except Exception as error:
+        raise StorageUnavailableError(
+            "Could not read workspace data from Vercel Blob. Check the private store connection and try again."
+        ) from error
+
+    try:
+        data = json.loads(result.body.decode("utf-8"))
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise StorageUnavailableError(
+            "Stored workspace data is invalid and could not be read."
+        ) from error
+
+    return validate_workspace_data(data)
+
+
+def write_workspace_data(data):
+    """Save both task and reminder lists together in the selected storage mode."""
+    data = validate_workspace_data(data)
+
+    if not uses_vercel_blob():
+        write_json(TASKS_FILE, data["tasks"])
+        write_json(EVENTS_FILE, data["events"])
+        return
+
+    check_blob_configuration()
+    blob, _BlobNotFoundError = get_blob_sdk()
+    contents = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
+
+    try:
+        blob.put_blob(
+            BLOB_DATA_PATH,
+            contents,
+            access="private",
+            content_type="application/json",
+            allow_overwrite=True,
+            cache_control_max_age=60,
+        )
+    except Exception as error:
+        raise StorageUnavailableError(
+            "Could not save workspace data to Vercel Blob. Check the store connection and try again."
+        ) from error
 
 
 # -------------------- JSON file helpers --------------------
@@ -226,10 +336,14 @@ def analyze_meeting(transcript):
 
 
 # -------------------- Custom tools used by the agent --------------------
-def save_action_items(action_items, approval_id):
-    """Save selected tasks. Return saved tasks and the number newly added."""
+def save_action_items(action_items, approval_id, workspace_data=None):
+    """Add selected tasks to workspace data and return saved tasks and new count."""
     with DATA_LOCK:
-        tasks = read_json(TASKS_FILE)
+        should_save_here = workspace_data is None
+        if workspace_data is None:
+            workspace_data = read_workspace_data()
+
+        tasks = workspace_data["tasks"]
         saved_tasks = []
         new_tasks = []
         used_indexes = set()
@@ -281,16 +395,20 @@ def save_action_items(action_items, approval_id):
             saved_tasks.append(new_task)
             new_tasks.append(new_task)
 
-        if new_tasks:
-            write_json(TASKS_FILE, tasks)
+        if new_tasks and should_save_here:
+            write_workspace_data(workspace_data)
 
         return saved_tasks, len(new_tasks)
 
 
-def create_calendar_events(saved_tasks):
-    """Create one local mock reminder for each saved task with a valid deadline."""
+def create_calendar_events(saved_tasks, workspace_data=None):
+    """Add reminders for dated tasks and avoid creating duplicate reminders."""
     with DATA_LOCK:
-        events = read_json(EVENTS_FILE)
+        should_save_here = workspace_data is None
+        if workspace_data is None:
+            workspace_data = read_workspace_data()
+
+        events = workspace_data["events"]
         created_events = []
         event_task_ids = {event.get("task_id") for event in events}
 
@@ -314,8 +432,8 @@ def create_calendar_events(saved_tasks):
             created_events.append(event)
             event_task_ids.add(task_id)
 
-        if created_events:
-            write_json(EVENTS_FILE, events)
+        if created_events and should_save_here:
+            write_workspace_data(workspace_data)
 
         return created_events
 
@@ -324,8 +442,9 @@ def create_calendar_events(saved_tasks):
 def get_dashboard_data():
     """Return tasks and reminders in earliest-deadline-first order."""
     with DATA_LOCK:
-        tasks = read_json(TASKS_FILE)
-        events = read_json(EVENTS_FILE)
+        workspace_data = read_workspace_data()
+        tasks = workspace_data["tasks"]
+        events = workspace_data["events"]
 
     for task in tasks:
         task.setdefault("status", "Pending")
@@ -413,13 +532,21 @@ def approve_route():
         return jsonify({"error": "Invalid approval request. Please analyze the meeting again."}), 400
 
     try:
-        saved_tasks, new_task_count = save_action_items(action_items, approval_id)
+        with DATA_LOCK:
+            # Read the latest data once, then save tasks and reminders together.
+            workspace_data = read_workspace_data()
+            saved_tasks, new_task_count = save_action_items(
+                action_items, approval_id, workspace_data
+            )
 
-        if not saved_tasks:
-            return jsonify({"error": "No valid selected action items were found."}), 400
+            if not saved_tasks:
+                return jsonify({"error": "No valid selected action items were found."}), 400
 
-        # Create missing reminders even when this approval request is retried.
-        created_events = create_calendar_events(saved_tasks)
+            # Retried approvals reuse existing tasks and fill any missing reminders.
+            created_events = create_calendar_events(saved_tasks, workspace_data)
+
+            if new_task_count or created_events:
+                write_workspace_data(workspace_data)
 
         return jsonify({
             "message": "Approved actions have been saved.",
@@ -427,15 +554,18 @@ def approve_route():
             "new_task_count": new_task_count,
             "created_events": created_events,
         })
-    except StorageUnavailableError:
-        return jsonify({"error": "Task storage is unavailable on this server. Persistent storage must be configured to save tasks."}), 503
+    except StorageUnavailableError as error:
+        return jsonify({"error": str(error)}), 503
     except Exception:
         return jsonify({"error": "Could not save approved actions. Please try again."}), 500
 
 
 @app.route("/api/dashboard")
 def dashboard_route():
-    return jsonify(get_dashboard_data())
+    try:
+        return jsonify(get_dashboard_data())
+    except StorageUnavailableError as error:
+        return jsonify({"error": str(error)}), 503
 
 
 @app.route("/api/tasks/<task_id>", methods=["PATCH"])
@@ -447,17 +577,17 @@ def update_task_route(task_id):
     if status not in allowed_statuses:
         return jsonify({"error": "Invalid task status."}), 400
 
-    with DATA_LOCK:
-        tasks = read_json(TASKS_FILE)
+    try:
+        with DATA_LOCK:
+            workspace_data = read_workspace_data()
 
-        for task in tasks:
-            if task.get("id") == task_id:
-                task["status"] = status
-                try:
-                    write_json(TASKS_FILE, tasks)
-                except StorageUnavailableError:
-                    return jsonify({"error": "Task storage is unavailable on this server. Persistent storage must be configured to save changes."}), 503
-                return jsonify({"task": task})
+            for task in workspace_data["tasks"]:
+                if task.get("id") == task_id:
+                    task["status"] = status
+                    write_workspace_data(workspace_data)
+                    return jsonify({"task": task})
+    except StorageUnavailableError as error:
+        return jsonify({"error": str(error)}), 503
 
     return jsonify({"error": "Task not found."}), 404
 
