@@ -102,6 +102,23 @@ function showToast(message) {
   }, 2600);
 }
 
+async function readApiResponse(response, fallbackMessage) {
+  // Some hosting errors are HTML instead of JSON, so keep those readable too.
+  let data = {};
+
+  try {
+    data = await response.json();
+  } catch (_error) {
+    throw new Error(fallbackMessage);
+  }
+
+  if (!response.ok) {
+    throw new Error(data.error || fallbackMessage);
+  }
+
+  return data;
+}
+
 function safeText(value) {
   // Escape text before placing it inside HTML templates.
   return String(value ?? '').replace(/[&<>"']/g, function (character) {
@@ -169,11 +186,7 @@ analyzeBtn.addEventListener('click', async function () {
       body: JSON.stringify({ transcript: transcript })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || 'Something went wrong.');
-    }
+    const data = await readApiResponse(response, 'Meeting analysis is temporarily unavailable.');
 
     currentAnalysis = data.result;
     currentApprovalId = window.crypto && window.crypto.randomUUID
@@ -188,7 +201,7 @@ analyzeBtn.addEventListener('click', async function () {
     resultsSection.classList.remove('hidden');
     resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {
-    errorMessage.textContent = error.message;
+    errorMessage.textContent = error.message || 'Could not reach the server. Please try again.';
   } finally {
     analysisRunning = false;
     analyzeBtn.disabled = false;
@@ -294,11 +307,7 @@ approveBtn.addEventListener('click', async function () {
       })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || 'Could not save actions.');
-    }
+    const data = await readApiResponse(response, 'Could not save actions.');
 
     // Remember which action items have already been saved in this analysis.
     selectedItems.forEach(function (item) {
@@ -394,11 +403,7 @@ async function updateTask(taskId, newStatus, statusSelect) {
       body: JSON.stringify({ status: newStatus })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || 'Could not update task.');
-    }
+    const data = await readApiResponse(response, 'Could not update task.');
 
     statusSelect.dataset.previousStatus = data.task.status;
 
@@ -422,11 +427,7 @@ async function updateTask(taskId, newStatus, statusSelect) {
 async function loadDashboard() {
   try {
     const response = await fetch('/api/dashboard');
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error('Could not load data.');
-    }
+    const data = await readApiResponse(response, 'Could not load data.');
 
     const tasks = Array.isArray(data.tasks) ? data.tasks : [];
     const events = Array.isArray(data.events) ? data.events : [];

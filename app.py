@@ -26,10 +26,13 @@ app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 DATA_FOLDER = BASE_DIR / "data"
 TASKS_FILE = DATA_FOLDER / "tasks.json"
 EVENTS_FILE = DATA_FOLDER / "events.json"
-DATA_FOLDER.mkdir(exist_ok=True)
 
 # Protect JSON files when two requests try to update them at the same time.
 DATA_LOCK = threading.RLock()
+
+
+class StorageUnavailableError(Exception):
+    """Raised when the host does not allow JSON files to be saved."""
 
 
 # -------------------- JSON file helpers --------------------
@@ -49,7 +52,10 @@ def read_json(file_path):
 
 def write_json(file_path, items):
     """Save JSON safely by writing a temporary file before replacing the old one."""
-    file_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise StorageUnavailableError from error
 
     # Keep a backup if an existing file contains invalid JSON.
     if file_path.exists():
@@ -59,7 +65,10 @@ def write_json(file_path, items):
                 json.loads(old_content)
         except (json.JSONDecodeError, UnicodeDecodeError):
             backup_name = f"{file_path.name}.corrupt-{int(datetime.now().timestamp())}.bak"
-            shutil.copy2(file_path, file_path.with_name(backup_name))
+            try:
+                shutil.copy2(file_path, file_path.with_name(backup_name))
+            except OSError as error:
+                raise StorageUnavailableError from error
         except OSError:
             pass
 
@@ -79,9 +88,14 @@ def write_json(file_path, items):
             os.fsync(temporary_file.fileno())
 
         os.replace(temporary_path, file_path)
+    except OSError as error:
+        raise StorageUnavailableError from error
     finally:
         if temporary_path and temporary_path.exists():
-            temporary_path.unlink()
+            try:
+                temporary_path.unlink()
+            except OSError:
+                pass
 
 
 def parse_deadline(value):
@@ -117,11 +131,11 @@ def parse_deadline(value):
 
 # -------------------- Gemini AI functions --------------------
 def get_ai_client():
-    """Create the Gemini client using the private API key from .env."""
+    """Create the Gemini client using the private environment variable."""
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
-        raise ValueError("GEMINI_API_KEY is missing. Add it to your .env file.")
+        raise ValueError("GEMINI_API_KEY is missing.")
 
     return genai.Client(api_key=api_key)
 
@@ -373,7 +387,9 @@ def analyze_route():
         error_text = str(error).lower()
 
         if "api key" in error_text or "api_key" in error_text or "gemini_api_key" in error_text:
-            return jsonify({"error": "Gemini could not authenticate. Check GEMINI_API_KEY in your .env file."}), 502
+            if not os.getenv("GEMINI_API_KEY"):
+                return jsonify({"error": "AI analysis is not configured. Add GEMINI_API_KEY in your hosting environment settings."}), 503
+            return jsonify({"error": "Gemini could not authenticate. Check the GEMINI_API_KEY environment variable."}), 502
 
         if "503" in error_text or "unavailable" in error_text:
             return jsonify({"error": "Gemini is temporarily busy. Please wait a moment and try again."}), 503
@@ -411,6 +427,8 @@ def approve_route():
             "new_task_count": new_task_count,
             "created_events": created_events,
         })
+    except StorageUnavailableError:
+        return jsonify({"error": "Task storage is unavailable on this server. Persistent storage must be configured to save tasks."}), 503
     except Exception:
         return jsonify({"error": "Could not save approved actions. Please try again."}), 500
 
@@ -435,7 +453,10 @@ def update_task_route(task_id):
         for task in tasks:
             if task.get("id") == task_id:
                 task["status"] = status
-                write_json(TASKS_FILE, tasks)
+                try:
+                    write_json(TASKS_FILE, tasks)
+                except StorageUnavailableError:
+                    return jsonify({"error": "Task storage is unavailable on this server. Persistent storage must be configured to save changes."}), 503
                 return jsonify({"task": task})
 
     return jsonify({"error": "Task not found."}), 404

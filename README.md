@@ -161,3 +161,16 @@ These are Python functions used as tools in the approval-based workflow. The pro
 ## GitHub and hosting
 
 GitHub is suitable for storing and submitting the source code. GitHub Pages can only host the static overview page in `docs/`; it cannot run the Flask backend or securely use the Gemini API key. To publish the complete working application, use a Python-capable hosting service and add the Gemini key through that service's environment-variable settings.
+
+### Deploying the Flask app to Vercel
+
+The Flask application is exposed as `app` in the root `app.py` file, which Vercel detects as a Flask entrypoint. No custom `vercel.json` routing is needed for this project. Vercel installs the Python packages listed in `requirements.txt` and serves the Flask routes, templates, and static assets.
+
+In Vercel, open **Project Settings → Environment Variables** and add:
+
+| Name | Value |
+|---|---|
+| `GEMINI_API_KEY` | Your private Gemini API key |
+| `GEMINI_MODEL` | The Gemini model ID to use (for example, the value in `.env.example`) |
+
+The dashboard and read-only API routes can load without a Gemini key. Transcript analysis needs a valid key and model. Vercel's serverless filesystem is not persistent, so approved tasks, status updates, and mock reminders cannot be reliably saved between requests with this JSON storage. Those save requests return a readable error on hosts that do not allow writes. Local JSON saving continues to work; persistent Vercel storage requires an external storage service.
