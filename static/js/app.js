@@ -12,6 +12,7 @@ let approvalSaved = false;
 let savedActionIndexes = new Set();
 let analysisRunning = false;
 let approvalRunning = false;
+const WORKSPACE_STORAGE_KEY = 'meetingflow_workspace_data';
 
 
 // -------------------- Transcript character counter --------------------
@@ -64,8 +65,9 @@ profileMenu.querySelectorAll('[data-target]').forEach(function (button) {
 document.getElementById('refreshDashboard').addEventListener('click', async function () {
   profileMenu.classList.add('hidden');
   profileMenuToggle.setAttribute('aria-expanded', 'false');
-  await loadDashboard();
-  showToast('Dashboard refreshed.');
+  if (await loadDashboard()) {
+    showToast('Dashboard refreshed.');
+  }
 });
 
 // Close open menus when the user clicks outside them or presses Escape.
@@ -119,6 +121,54 @@ async function readApiResponse(response, fallbackMessage) {
   return data;
 }
 
+function readWorkspaceData() {
+  let savedData;
+
+  try {
+    savedData = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  } catch (_error) {
+    throw new Error('Browser storage is unavailable. Check your browser privacy settings.');
+  }
+
+  if (savedData === null) {
+    return { tasks: [], events: [] };
+  }
+
+  try {
+    const data = JSON.parse(savedData);
+    const validRecords = function (records) {
+      return Array.isArray(records) && records.every(function (record) {
+        return record && typeof record === 'object' && !Array.isArray(record);
+      });
+    };
+
+    if (!data || !validRecords(data.tasks) || !validRecords(data.events)) {
+      throw new Error('Invalid saved workspace data.');
+    }
+    return data;
+  } catch (_error) {
+    throw new Error('Saved workspace data could not be read. It was left unchanged.');
+  }
+}
+
+function saveWorkspaceData(data) {
+  try {
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(data));
+  } catch (error) {
+    if (error && (error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED')) {
+      throw new Error('Browser storage is full. Remove some saved website data and try again.');
+    }
+    throw new Error('Could not save to browser storage. Check your browser privacy settings.');
+  }
+}
+
+function makeId() {
+  if (window.crypto && window.crypto.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 function safeText(value) {
   // Escape text before placing it inside HTML templates.
   return String(value ?? '').replace(/[&<>"']/g, function (character) {
@@ -153,6 +203,33 @@ function formatDate(value) {
     month: 'short',
     day: 'numeric'
   });
+}
+
+function getReminderDate(value) {
+  if (!value || /^(not specified|none|n\/a|unknown)$/i.test(String(value).trim())) {
+    return null;
+  }
+
+  const rawDate = String(value).trim();
+  const isoMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const date = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    return date.getFullYear() === Number(isoMatch[1]) &&
+      date.getMonth() === Number(isoMatch[2]) - 1 &&
+      date.getDate() === Number(isoMatch[3]) ? rawDate : null;
+  }
+
+  const hasYear = /\b\d{4}\b/.test(rawDate);
+  const dateText = hasYear ? rawDate : `${rawDate}, ${new Date().getFullYear()}`;
+  const parsedDate = new Date(dateText);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return null;
+  }
+
+  const year = parsedDate.getFullYear();
+  const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
+  const day = String(parsedDate.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 
@@ -298,26 +375,71 @@ approveBtn.addEventListener('click', async function () {
   approveBtn.textContent = 'Saving approved actions...';
 
   try {
-    const response = await fetch('/api/approve', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action_items: selectedItems,
-        approval_id: currentApprovalId
-      })
+    const workspaceData = readWorkspaceData();
+    const newlySavedIndexes = [];
+    let newTaskCount = 0;
+    let newReminderCount = 0;
+
+    selectedItems.forEach(function (item) {
+      const existingTask = workspaceData.tasks.find(function (task) {
+        return task.approval_id === currentApprovalId &&
+          task.source_index === item._source_index;
+      });
+
+      const task = existingTask || {
+        id: makeId(),
+        task: String(item.task || '').trim(),
+        owner: String(item.owner || 'Unassigned'),
+        deadline: String(item.deadline || 'Not specified'),
+        priority: ['High', 'Medium', 'Low'].includes(item.priority) ? item.priority : 'Medium',
+        status: 'Pending',
+        created_at: new Date().toLocaleString(),
+        approval_id: currentApprovalId,
+        source_index: item._source_index
+      };
+
+      if (!task.task) {
+        return;
+      }
+
+      if (!existingTask) {
+        workspaceData.tasks.push(task);
+        newTaskCount += 1;
+      }
+
+      const reminderDate = getReminderDate(task.deadline);
+      const reminderExists = workspaceData.events.some(function (event) {
+        return event.task_id === task.id;
+      });
+
+      if (reminderDate && !reminderExists) {
+        workspaceData.events.push({
+          id: makeId(),
+          task_id: task.id,
+          title: task.task,
+          date: reminderDate,
+          owner: task.owner,
+          type: 'Mock calendar reminder'
+        });
+        newReminderCount += 1;
+      }
+
+      newlySavedIndexes.push(item._source_index);
     });
 
-    const data = await readApiResponse(response, 'Could not save actions.');
+    if (newlySavedIndexes.length === 0) {
+      throw new Error('No valid selected action items could be saved.');
+    }
 
-    // Remember which action items have already been saved in this analysis.
-    selectedItems.forEach(function (item) {
-      savedActionIndexes.add(item._source_index);
+    // Save tasks and reminders together so they stay in sync.
+    saveWorkspaceData(workspaceData);
+    newlySavedIndexes.forEach(function (index) {
+      savedActionIndexes.add(index);
     });
 
     const totalActionItems = allItems.length;
     approvalSaved = savedActionIndexes.size === totalActionItems;
 
-    // Lock the saved checkboxes, but keep remaining items available for approval.
     document.querySelectorAll('.approve-check').forEach(function (checkbox) {
       const itemIndex = Number(checkbox.dataset.index);
       if (savedActionIndexes.has(itemIndex)) {
@@ -335,19 +457,17 @@ approveBtn.addEventListener('click', async function () {
       approveBtn.textContent = 'Actions saved';
       approveBtn.disabled = true;
     } else {
-      approveBtn.textContent = 'Save remaining actions →';
+      approveBtn.textContent = 'Save remaining actions \u2192';
       approveBtn.disabled = false;
     }
 
-    const newTaskCount = Number(data.new_task_count || 0);
-    const reminderCount = data.created_events ? data.created_events.length : 0;
     document.getElementById('successMessage').textContent =
-      `✓ ${newTaskCount} new tasks saved · ${reminderCount} mock reminders created.`;
+      `${newTaskCount} new task${newTaskCount === 1 ? '' : 's'} saved; ${newReminderCount} reminders created.`;
 
     showToast('Your approved actions are saved.');
     await loadDashboard();
   } catch (error) {
-    showToast(error.message);
+    showToast(error.message || 'Could not save actions in this browser.');
 
     document.querySelectorAll('.approve-check').forEach(function (checkbox) {
       const itemIndex = Number(checkbox.dataset.index);
@@ -355,7 +475,7 @@ approveBtn.addEventListener('click', async function () {
     });
 
     approveBtn.disabled = false;
-    approveBtn.innerHTML = 'Approve & save actions <span>→</span>';
+    approveBtn.innerHTML = 'Approve & save actions <span>\u2192</span>';
   } finally {
     approvalRunning = false;
   }
@@ -397,20 +517,22 @@ async function updateTask(taskId, newStatus, statusSelect) {
   statusSelect.disabled = true;
 
   try {
-    const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: newStatus })
+    const workspaceData = readWorkspaceData();
+    const task = workspaceData.tasks.find(function (savedTask) {
+      return savedTask.id === taskId;
     });
 
-    const data = await readApiResponse(response, 'Could not update task.');
+    if (!task) {
+      throw new Error('Could not find this saved task.');
+    }
 
-    statusSelect.dataset.previousStatus = data.task.status;
+    task.status = newStatus;
+    saveWorkspaceData(workspaceData);
+    statusSelect.dataset.previousStatus = newStatus;
 
-    const completedCount = Array.from(document.querySelectorAll('[data-task-id]'))
-      .filter(function (select) {
-        return select.value === 'Completed';
-      }).length;
+    const completedCount = workspaceData.tasks.filter(function (savedTask) {
+      return savedTask.status === 'Completed';
+    }).length;
 
     document.getElementById('completedTasks').textContent = completedCount;
   } catch (error) {
@@ -426,11 +548,18 @@ async function updateTask(taskId, newStatus, statusSelect) {
 // -------------------- Load saved tasks and reminders --------------------
 async function loadDashboard() {
   try {
-    const response = await fetch('/api/dashboard');
-    const data = await readApiResponse(response, 'Could not load data.');
-
-    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-    const events = Array.isArray(data.events) ? data.events : [];
+    const workspaceData = readWorkspaceData();
+    const tasks = workspaceData.tasks.slice().sort(function (first, second) {
+      const firstDate = getReminderDate(first.deadline);
+      const secondDate = getReminderDate(second.deadline);
+      if (!firstDate && !secondDate) return 0;
+      if (!firstDate) return 1;
+      if (!secondDate) return -1;
+      return firstDate.localeCompare(secondDate);
+    });
+    const events = workspaceData.events.slice().sort(function (first, second) {
+      return String(first.date || '').localeCompare(String(second.date || ''));
+    });
 
     document.getElementById('totalTasks').textContent = tasks.length;
     document.getElementById('completedTasks').textContent =
@@ -509,8 +638,10 @@ async function loadDashboard() {
         `;
       }).join('');
     }
+    return true;
   } catch (error) {
     showToast(error.message || 'Could not load your workspace data.');
+    return false;
   }
 }
 

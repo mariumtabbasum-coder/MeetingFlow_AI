@@ -2,7 +2,7 @@
 
 **Meeting Notes to Action Items Agent** — a beginner-friendly Generative AI project for turning meeting conversations into organized next steps.
 
-MeetingFlow AI reads a meeting transcript and prepares a meeting summary, key points, decisions, action items, and a follow-up email. The user reviews the suggested tasks and chooses which ones to approve. Python then saves the approved tasks and creates local mock calendar reminders.
+MeetingFlow AI reads a meeting transcript and prepares a meeting summary, key points, decisions, action items, and a follow-up email. The user reviews the suggested tasks and chooses which ones to approve. The browser saves approved tasks and mock calendar reminders in localStorage.
 
 ## Features
 
@@ -10,7 +10,7 @@ MeetingFlow AI reads a meeting transcript and prepares a meeting summary, key po
 - Generate a meeting title, summary, key points, decisions, action items, and follow-up email.
 - Identify task owners, deadlines, and priorities.
 - Review and select action items before saving.
-- Save approved tasks in a local JSON file.
+- Save approved tasks and reminders in browser localStorage.
 - Create one mock reminder for each approved task that has a valid deadline.
 - Update task status: Pending, In Progress, or Completed.
 - Show saved tasks and reminders on the dashboard.
@@ -24,7 +24,7 @@ MeetingFlow AI reads a meeting transcript and prepares a meeting summary, key po
 | Backend | Python, Flask |
 | AI | Gemini API (`google-genai`) |
 | Environment variables | `python-dotenv` |
-| Local storage | JSON files |
+| Local storage | Browser localStorage |
 
 No database is required for this project.
 
@@ -33,15 +33,15 @@ No database is required for this project.
 ```text
 MeetingFlow_AI/
 │
-├── app.py                  # Flask routes, Gemini calls, and Python tools
+├── app.py                  # Flask page and Gemini analysis route
 ├── requirements.txt        # Python packages needed by the project
 ├── .env.example            # Example environment settings
 ├── .gitignore              # Files that should not be uploaded to GitHub
 ├── sample_meeting.txt      # Sample transcript for testing
 │
 ├── data/
-│   ├── tasks.json          # Saved action items
-│   └── events.json         # Local mock calendar reminders
+│   ├── tasks.json          # Legacy JSON file; not used for task saving
+│   └── events.json         # Legacy JSON file; not used for task saving
 │
 ├── templates/
 │   └── index.html          # Dashboard structure
@@ -50,7 +50,7 @@ MeetingFlow_AI/
 │   ├── css/
 │   │   └── style.css       # Dashboard design and responsive styles
 │   └── js/
-│       └── app.js          # Browser actions and API requests
+│       └── app.js          # Browser actions, localStorage, and Gemini request
 │
 ├── docs/
 │   └── index.html          # Static project overview for GitHub Pages
@@ -122,22 +122,13 @@ Paste the transcript from `sample_meeting.txt` into the Meeting Analyzer and cli
 4. Gemini returns structured JSON with the meeting information.
 5. JavaScript displays the summary, decisions, action items, and email.
 6. The user selects the action items that should be saved.
-7. Flask calls `save_action_items()` to save the selected tasks in `data/tasks.json`.
-8. Flask calls `create_calendar_events()` to create mock reminders for tasks with valid deadlines.
-9. The dashboard loads the saved tasks and reminders from the JSON files.
-10. When a task status changes, JavaScript sends the update to Flask and Flask saves it in the JSON file.
+7. JavaScript saves the selected tasks and any dated reminders together in browser localStorage.
+8. The dashboard reads the saved tasks and reminders from localStorage when it opens or refreshes.
+9. When a task status changes, JavaScript updates localStorage directly.
 
-## Custom Python tools
+## Task and reminder storage
 
-### `save_action_items()`
-
-Saves the action items approved by the user. Each task receives a unique ID and starts with the `Pending` status. The function also checks whether the same approval item has already been saved.
-
-### `create_calendar_events()`
-
-Creates a local reminder for an approved task when it has a valid deadline. It checks the task ID so the same task does not receive duplicate reminders.
-
-These are Python functions used as tools in the approval-based workflow. The project does not connect to Google Calendar or Outlook.
+JavaScript stores tasks and reminders together under the `meetingflow_workspace_data` localStorage key. Task IDs, approval IDs, source indexes, titles, owners, deadlines, priorities, and statuses are saved. A reminder is created for a dated task and uses its task ID to prevent duplicates.
 
 ## API routes
 
@@ -145,14 +136,11 @@ These are Python functions used as tools in the approval-based workflow. The pro
 |---|---|---|
 | `/` | GET | Open the dashboard |
 | `/api/analyze` | POST | Analyze a transcript with Gemini |
-| `/api/approve` | POST | Save selected action items and create mock reminders |
-| `/api/dashboard` | GET | Load saved tasks and reminders |
-| `/api/tasks/<task_id>` | PATCH | Update a task status |
 
 ## Important project notes
 
 - The AI suggests tasks; the user must approve them before they are saved.
-- Tasks are stored in JSON files, not in a database.
+- Tasks and reminders are stored in the current browser using localStorage; Flask does not save them.
 - Calendar reminders are local mock records, not real calendar invitations.
 - AI can misunderstand a transcript, so users should review task details before approval.
 - Gemini analysis requires a valid API key and an internet connection.
@@ -166,16 +154,6 @@ GitHub is suitable for storing and submitting the source code. GitHub Pages can 
 
 The Flask application is exposed as `app` in the root `app.py` file, which Vercel detects as a Flask entrypoint. No custom `vercel.json` routing is needed. Vercel installs packages from `requirements.txt` and serves Flask routes, templates, and static assets.
 
-Local runs use `data/tasks.json` and `data/events.json`. Vercel runs use a private Vercel Blob file at `meetingflow/data.json`, which stores both lists together. Vercel's deployment filesystem is not used for persistent task data.
+Approved tasks, task statuses, and reminders are saved in the browser using localStorage on both local and deployed versions. This keeps persistence independent of Vercel serverless files and requires no database or storage SDK.
 
-To configure storage:
-
-1. Open the Vercel project **Storage** tab and create a **private Blob** store.
-2. Connect the store to this project and select the environments to use (Production, Preview, and Development as needed).
-3. Redeploy after connecting the store.
-
-The connection provides `BLOB_STORE_ID` and `VERCEL_OIDC_TOKEN` to Vercel Functions. The Vercel SDK reads these automatically; do not add the OIDC token manually or expose it in frontend code. If using a read-write token instead, connect the store with `BLOB_READ_WRITE_TOKEN` enabled. Do not commit any Blob credential.
-
-The application uses the official synchronous Python API, `from vercel.blob import sync as blob`, from the `vercel` package in `requirements.txt`. Flask calls `get_blob` and `put_blob` directly and lets the SDK resolve the connected OIDC credentials.
-
-In **Project Settings -> Environment Variables**, also configure `GEMINI_API_KEY` and `GEMINI_MODEL` for transcript analysis. The dashboard can open without Gemini credentials, but analysis requires them. If Blob configuration is missing, task and dashboard API requests return a clear error instead of using temporary local storage.
+No storage service setup is needed. In Vercel Project Settings, configure `GEMINI_API_KEY` and `GEMINI_MODEL` for transcript analysis. The dashboard and localStorage task features can open without Gemini credentials, but transcript analysis requires them. localStorage belongs to the browser and deployed website origin; it does not sync tasks between different browsers or devices.
