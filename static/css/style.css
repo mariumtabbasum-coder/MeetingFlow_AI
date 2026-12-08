@@ -21,6 +21,32 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 90px;
+  scrollbar-color: #514b69 #171821;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: #171821;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #514b69;
+  border: 2px solid #171821;
+  border-radius: 10px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #8170ad;
+}
+
+*::-webkit-resizer {
+  background: #282633;
 }
 
 body {
@@ -497,6 +523,8 @@ button {
 .analyzer-card textarea,.email-card textarea {
   width: 100%;
   resize: vertical;
+  scrollbar-color: #514b69 #171821;
+  scrollbar-width: thin;
   min-height: 165px;
   background: #13141d;
   border: 1px solid #303140;
